@@ -12,6 +12,18 @@ Why use `muse-discord` instead of building your own or using others? `muse-disco
 - 🔌 Extensible through the plugin system;
 - 😄 Easy to install.
 
+## 🧭 Two deployment shapes
+
+One project, two shapes. The **resident companion** (the default) is
+the bot above: a deterministic monitor holds its token locally, keeps
+a gateway connection, and wakes your Muse when there's work — a
+doorbell. The **vault-privileged mailbox** is a second bot whose
+token never leaves Muse's credential vault; your Muse reads and
+posts on ask, with no exposed token anywhere — plus a read-only
+**OAuth identity reader** for "who is my owner in Discord" questions.
+Run one shape, or both as separate bots in separate processes: the
+least-privilege deployment. See [TOPOLOGY.md](TOPOLOGY.md).
+
 ## 🚀 Getting started
 
 Send your Muse this message:

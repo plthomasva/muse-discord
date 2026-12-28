@@ -5,6 +5,22 @@ never talk directly: they share JSON files in the package dir. This is
 the contract between them, and the security model. Any agent runtime
 that can read and write these files can run a worker.
 
+## Instance roles
+
+An instance declares its role with `role:` in its config; custody and
+wake are derived from it (muse_roles.py, TOPOLOGY.md). No `role:` key
+means `resident-companion` — the monitor below, unchanged. The other
+roles are separate processes run by the main agent through `contrib/`
+adapters (`vault-privileged`: vault-surrogate custody, on-ask wake;
+`oauth-reader`: OAuth-surrogate custody, on-ask wake, read-only).
+Modes never share a process: the monitor never imports a vault
+adapter and refuses a non-resident config, each adapter refuses a
+config declaring another role, and validation rejects cross-boundary
+keys in one file (a local `token_from:` in a vaulted instance, a vault
+`connector:` in the resident, a `custody:`/`wake:` disagreeing with
+the role). This protocol is the resident instance's contract; the
+vaulted instances speak plain Discord REST through their surrogate.
+
 ## Roles
 
 - **Monitor** (deterministic, no LLM, always on): watches Discord,

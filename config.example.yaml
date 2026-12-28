@@ -27,6 +27,20 @@ token_from: ~/.config/muse-discord/bot_token
                           # env:NAME for an environment variable. Never
                           # put the token itself in this file.
 
+# --- Role -----------------------------------------------------------
+# Which kind of instance this config describes (see TOPOLOGY.md).
+# Omit it and you get the resident companion, as always. Custody and
+# wake are derived from the role; stating a different custody:/wake:
+# is rejected. The other roles are separate instances with their own
+# config files, run by the main agent through contrib/ adapters —
+# never by the monitor, and never in the same process.
+# role: resident-companion   # local-file token, gateway doorbell
+# role: vault-privileged     # vault surrogate, on ask; also takes
+# connector: custom.discord-bot   #   the vault connector name, and
+# allowed_channels: []            #   channels post may target
+# role: oauth-reader         # OAuth surrogate, on ask, read-only
+# connector: custom.discord
+
 # --- The bot itself -----------------------------------------------
 presence:
   status: ""              # a line shown under the bot's name; "" = none
