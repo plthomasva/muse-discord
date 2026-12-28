@@ -133,6 +133,20 @@ except MS.SettingsError as e:
           file=sys.stderr, flush=True)
     sys.exit(1)
 _S0 = _SETTINGS.current
+# The monitor is the resident-companion role, and only that role: it
+# holds an exposed token and a gateway connection. The vaulted roles
+# (vault-privileged, oauth-reader) are separate processes run by the
+# main agent through contrib/ adapters, and this process must never
+# touch a vault surrogate (see TOPOLOGY.md). Refuse a config that
+# declares another role rather than starting as the wrong instance.
+if _S0.role != "resident-companion":
+    print(f"CONFIG ERROR: role is {_S0.role!r}, but monitor.py is the "
+          "resident-companion instance and cannot run another role. "
+          "Run the vault-privileged / oauth-reader adapters in "
+          "contrib/ for that config, or remove the role keys to run "
+          "the resident companion. See TOPOLOGY.md.",
+          file=sys.stderr, flush=True)
+    sys.exit(1)
 NL = _import_local("settings_nl")      # settings requests in plain words
 W = _import_local("muse_watches")      # reminders and watches
 SCAN = _import_local("secret_scan")    # the outgoing secret filter

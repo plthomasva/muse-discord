@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Role declaration (role/custody/wake/connector/allowed_channels,
+# muse_roles.py): Copyright (c) 2026 Peter Thomas, MIT (see LICENSE).
 """muse-discord settings: schema, validation, scopes, the Discord overlay,
 and the mapping of the old config layout.
 
@@ -43,6 +45,95 @@ import threading
 from datetime import datetime, timezone
 
 import yaml
+
+
+def _import_roles():
+    """muse_roles.py from this package (next to this file), so the
+    role validation is the same however muse_settings was loaded.
+    watchdog.sh also copies this file alone as its settings shim, so
+    when the sibling is absent a minimal built-in equivalent stands
+    in: same derived table, same rejections for the combinations a
+    shim could meet (tests/roles pins the equivalence)."""
+    try:
+        import muse_roles
+        return muse_roles
+    except ImportError:
+        pass
+    import importlib.util
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "muse_roles.py")
+    if os.path.isfile(here):
+        spec = importlib.util.spec_from_file_location("muse_roles", here)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    class _RolesShim:
+        DEFAULT_ROLE = "resident-companion"
+        _TABLE = {
+            "resident-companion": ("local-file", "gateway", None),
+            "vault-privileged": ("vault-surrogate", "on-ask",
+                                 "custom.discord-bot"),
+            "oauth-reader": ("oauth-surrogate", "on-ask",
+                             "custom.discord"),
+        }
+
+        @classmethod
+        def derived(cls, role):
+            row = cls._TABLE.get(role)
+            return row[:2] if row else None
+
+        @classmethod
+        def validate(cls, data):
+            errors = []
+            role = data.get("role", cls.DEFAULT_ROLE)
+            if role not in cls._TABLE:
+                errors.append(("role", f"{role!r} is not a role; valid: "
+                                       + ", ".join(cls._TABLE)))
+                role = cls.DEFAULT_ROLE
+            custody, wake, connector = cls._TABLE[role]
+            for key, want in (("custody", custody), ("wake", wake)):
+                stated = data.get(key)
+                if stated is not None and stated != want:
+                    errors.append(
+                        (key, f"{stated!r} does not go with role "
+                              f"{role!r}: {key} is derived from the "
+                              f"role and is {want!r} (see TOPOLOGY.md)"))
+            if data.get("connector") is not None:
+                if role == cls.DEFAULT_ROLE:
+                    errors.append(
+                        ("connector",
+                         "a vault connector name does not belong in a "
+                         "resident-companion config"))
+                else:
+                    connector = data["connector"]
+            allowed = data.get("allowed_channels")
+            if allowed is not None and role != "vault-privileged":
+                errors.append(("allowed_channels",
+                               "a post allowlist only applies to the "
+                               "vault-privileged role"))
+                allowed = None
+            if role != cls.DEFAULT_ROLE:
+                if data.get("token_from") is not None:
+                    errors.append(
+                        ("token_from",
+                         f"a local token source does not belong in a "
+                         f"{role} config"))
+                if data.get("engine") is not None:
+                    errors.append(
+                        ("engine",
+                         "engine settings belong to the "
+                         "resident-companion monitor"))
+            return errors, {
+                "role": role, "custody": custody, "wake": wake,
+                "connector": connector,
+                "allowed_channels": [str(c) for c in allowed or []],
+            }
+
+    return _RolesShim
+
+
+ROLES = _import_roles()
 
 OVERLAY_NAME = "config.discord.yaml"
 HISTORY_CAP = 100
@@ -689,7 +780,8 @@ class Scope:
 # ---------------------------------------------------------------------------
 OLD_TOP = ("bot", "behavior", "safety", "plugins")
 NEW_TOP = ("everywhere", "dms", "all_servers", "servers", "token_from",
-           "version")
+           "version", "role", "custody", "wake", "connector",
+           "allowed_channels")
 NOTICE = ("Note: config.yaml uses the old layout; it still works as is. "
           "Run `python3 bin/settings.py migrate` to convert it.")
 
@@ -1171,6 +1263,13 @@ class Settings:
         self.owners = []
         self.persona = DEFAULT_PERSONA
         self.token_from = DEFAULT_TOKEN_FILE
+        # Per-instance role (muse_roles.py). The defaults are the
+        # resident-companion monitor every pre-roles install already
+        # is; custody and wake are derived from the role.
+        self.role = ROLES.DEFAULT_ROLE
+        self.custody, self.wake = ROLES.derived(self.role)
+        self.connector = None
+        self.allowed_channels = []
         self.legacy_defaults = False
         # One line when config.yaml still sets a removed plugin.
         self.retired_notice = None
@@ -1782,7 +1881,9 @@ def _parse_new(p, data, aliases, st):
     allowed = {"version", "owners", "persona", "token_from", "presence",
                "updates", "telemetry", "memory", "everywhere", "dms",
                "all_servers",
-               "servers", "engine", "testing"}
+               "servers", "engine", "testing",
+               "role", "custody", "wake", "connector",
+               "allowed_channels"}
     for k in data:
         if k not in allowed:
             p.err(str(k), "unknown top-level key; valid: "
@@ -1820,6 +1921,18 @@ def _parse_new(p, data, aliases, st):
         else:
             st.token_from = [i.strip() for i in items] \
                 if isinstance(tf, list) else tf.strip()
+    # Per-instance role: custody and wake derive from it, and the
+    # cross-boundary combinations (a local token in a vaulted
+    # instance, a vault connector in the resident, ...) are refused.
+    # No role keys = resident-companion, the pre-roles behaviour.
+    role_errors, role_resolved = ROLES.validate(data)
+    for key, message in role_errors:
+        p.err(key, message)
+    st.role = role_resolved["role"]
+    st.custody = role_resolved["custody"]
+    st.wake = role_resolved["wake"]
+    st.connector = role_resolved["connector"]
+    st.allowed_channels = role_resolved["allowed_channels"]
     for sect, keys in (("presence", ("status", "kind", "enabled")),
                        ("updates", ("notify",)),
                        ("telemetry", ("usage_stats",)),
@@ -2615,7 +2728,8 @@ def build_migrated(config_path, plugins_dir=None, state_path=None):
     for gid, block in list(servers.items()):
         name = block.pop("name", None) or known.get(gid)
         servers[gid] = ({"name": name} if name else {}) | block
-    order = ["version", "owners", "persona", "token_from", "presence",
+    order = ["version", "owners", "persona", "role", "custody", "wake",
+             "connector", "allowed_channels", "token_from", "presence",
              "updates", "telemetry", "memory", "everywhere", "dms",
              "all_servers",
              "servers", "engine", "testing"]
@@ -2679,6 +2793,7 @@ def compare(old_st, new_st, known=None):
     for name, fa, fb in (
             ("owners", old_st.owners, new_st.owners),
             ("persona", old_st.persona, new_st.persona),
+            ("role", old_st.role, new_st.role),
             ("token_from", old_st.token_sources(), new_st.token_sources()),
             ("engine", old_st.engine, new_st.engine),
             ("respond_to", sorted(old_st.respond_to),
